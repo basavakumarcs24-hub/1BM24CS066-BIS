@@ -1,0 +1,142 @@
+import random
+
+# 1. Problem Setup: Test Cases and the Requirements (Code Blocks) They Cover
+TEST_CASES = {
+    "TC1": {"R1", "R2", "R3"},
+    "TC2": {"R2", "R4"},
+    "TC3": {"R1", "R5"},
+    "TC4": {"R3", "R4", "R6"},
+    "TC5": {"R5", "R6"},
+    "TC6": {"R1", "R2", "R6"},
+}
+
+ALL_REQUIREMENTS = {"R1", "R2", "R3", "R4", "R5", "R6"}
+TC_NAMES = list(TEST_CASES.keys())
+
+# 2. GEP Grammar Definition
+# Functions take 2 arguments (union/intersection); Terminals are individual test cases
+FUNCTIONS = ["UNION", "INTERSECT"]
+TERMINALS = TC_NAMES
+HEAD_LENGTH = 4  # Number of leading symbols (can be functions or terminals)
+TAIL_LENGTH = HEAD_LENGTH * (2 - 1) + 1  # Formula: h * (n - 1) + 1
+GENE_LENGTH = HEAD_LENGTH + TAIL_LENGTH
+
+
+def create_chromosome():
+    """Generates a valid GEP chromosome (head + tail)."""
+    head = [random.choice(FUNCTIONS + TERMINALS) for _ in range(HEAD_LENGTH)]
+    tail = [random.choice(TERMINALS) for _ in range(TAIL_LENGTH)]
+    return head + tail
+
+
+def express_gene(chromosome):
+    """Decodes the linear GEP chromosome into an expression tree and evaluates it."""
+    # Build tree level by level (Karva notation decoding)
+    tree = [[chromosome[0]]]
+    idx = 1
+    while idx < len(chromosome):
+        prev_level = tree[-1]
+        needed_args = sum(2 for node in prev_level if node in FUNCTIONS)
+        if needed_args == 0:
+            break
+        current_level = chromosome[idx : idx + needed_args]
+        tree.append(current_level)
+        idx += needed_args
+
+    # Evaluate tree from bottom up to get the resulting set of selected test cases
+    values = []
+    for level in reversed(tree):
+        next_values = []
+        arg_idx = 0
+        for symbol in level:
+            if symbol in TERMINALS:
+                next_values.append({symbol})
+            elif symbol == "UNION":
+                set_a = values[arg_idx]
+                set_b = values[arg_idx + 1]
+                next_values.append(set_a | set_b)
+                arg_idx += 2
+            elif symbol == "INTERSECT":
+                set_a = values[arg_idx]
+                set_b = values[arg_idx + 1]
+                # Fallback to union if intersection empties the suite
+                res = set_a & set_b
+                next_values.append(res if res else (set_a | set_b))
+                arg_idx += 2
+        values = next_values
+
+    return values[0]
+
+
+def calculate_fitness(chromosome):
+    """Evaluates fitness based on high coverage and minimal test suite size."""
+    selected_tcs = express_gene(chromosome)
+    covered_reqs = set()
+    for tc in selected_tcs:
+        covered_reqs |= TEST_CASES[tc]
+
+    coverage_ratio = len(covered_reqs) / len(ALL_REQUIREMENTS)
+    size_penalty = len(selected_tcs) / len(TC_NAMES)
+
+    # Prioritize 100% coverage heavily, then reward smaller suite sizes
+    if coverage_ratio < 1.0:
+        return coverage_ratio * 50.0
+    return 100.0 - (size_penalty * 20.0)
+
+
+def mutate(chromosome, rate=0.15):
+    """Applies point mutation while respecting head/tail constraints."""
+    mutated = chromosome[:]
+    for i in range(len(mutated)):
+        if random.random() < rate:
+            if i < HEAD_LENGTH:
+                mutated[i] = random.choice(FUNCTIONS + TERMINALS)
+            else:
+                mutated[i] = random.choice(TERMINALS)
+    return mutated
+
+
+def crossover(parent1, parent2):
+    """Performs one-point recombination."""
+    point = random.randint(1, GENE_LENGTH - 1)
+    return parent1[:point] + parent2[point:], parent2[:point] + parent1[point:]
+
+
+# 3. Main Evolutionary Loop
+def run_gep(pop_size=30, generations=50):
+    population = [create_chromosome() for _ in range(pop_size)]
+    best_chromosome = None
+    best_fitness = -1.0
+
+    for gen in range(generations):
+        scored_pop = [(calculate_fitness(ind), ind) for ind in population]
+        scored_pop.sort(key=lambda x: x[0], reverse=True)
+
+        if scored_pop[0][0] > best_fitness:
+            best_fitness, best_chromosome = scored_pop[0]
+
+        # Elitism: keep top 2 individuals
+        next_gen = [scored_pop[0][1], scored_pop[1][1]]
+
+        # Selection & Reproduction
+        while len(next_gen) < pop_size:
+            # Tournament selection
+            p1 = max(random.sample(scored_pop, 3), key=lambda x: x[0])[1]
+            p2 = max(random.sample(scored_pop, 3), key=lambda x: x[0])[1]
+            c1, c2 = crossover(p1, p2)
+            next_gen.append(mutate(c1))
+            if len(next_gen) < pop_size:
+                next_gen.append(mutate(c2))
+
+        population = next_gen
+
+    optimal_suite = sorted(list(express_gene(best_chromosome)))
+    return best_chromosome, optimal_suite, best_fitness
+
+
+if __name__ == "__main__":
+    random.seed(42)
+    chromo, suite, fitness = run_gep()
+    print(f"Best Chromosome (Karva): {chromo}")
+    print(f"Optimized Test Suite:    {suite}")
+    print(f"Fitness Score:           {fitness:.2f}")
