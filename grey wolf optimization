@@ -1,0 +1,95 @@
+import numpy as np
+
+# 1. Environment Setup
+START = np.array([0.0, 0.0])
+GOAL = np.array([10.0, 10.0])
+# Obstacles defined as (x, y, radius)
+OBSTACLES = [
+    (3.0, 3.0, 1.5),
+    (6.5, 4.0, 1.5),
+    (5.0, 7.5, 1.5),
+]
+NUM_WAYPOINTS = 3  # Intermediate points between Start and Goal
+BOUNDS = (0.0, 10.0)
+
+
+# 2. Fitness Function (Path Length + Obstacle Collision Penalty)
+def evaluate_path(wolf_position):
+    waypoints = wolf_position.reshape((NUM_WAYPOINTS, 2))
+    path = np.vstack([START, waypoints, GOAL])
+    
+    total_length = 0.0
+    penalty = 0.0
+
+    for i in range(len(path) - 1):
+        p1, p2 = path[i], path[i + 1]
+        total_length += np.linalg.norm(p2 - p1)
+
+        # Sample points along each segment to check for collisions
+        for t in np.linspace(0, 1, 25):
+            pt = p1 + t * (p2 - p1)
+            for ox, oy, r in OBSTACLES:
+                dist = np.linalg.norm(pt - np.array([ox, oy]))
+                if dist < r + 0.3:  # 0.3 safety margin
+                    penalty += 1000.0 * (r + 0.3 - dist)
+
+    return total_length + penalty
+
+
+# 3. Grey Wolf Optimizer
+def gwo_path_planner(pop_size=30, max_iter=150):
+    dim = NUM_WAYPOINTS * 2
+    low, high = BOUNDS
+
+    wolves = np.random.uniform(low, high, (pop_size, dim))
+
+    alpha_pos, beta_pos, delta_pos = np.zeros(dim), np.zeros(dim), np.zeros(dim)
+    alpha_score, beta_score, delta_score = float("inf"), float("inf"), float("inf")
+
+    for iteration in range(max_iter):
+        for i in range(pop_size):
+            wolves[i] = np.clip(wolves[i], low, high)
+            fitness = evaluate_path(wolves[i])
+
+            if fitness < alpha_score:
+                delta_score, delta_pos = beta_score, beta_pos.copy()
+                beta_score, beta_pos = alpha_score, alpha_pos.copy()
+                alpha_score, alpha_pos = fitness, wolves[i].copy()
+            elif fitness < beta_score:
+                delta_score, delta_pos = beta_score, beta_pos.copy()
+                beta_score, beta_pos = fitness, wolves[i].copy()
+            elif fitness < delta_score:
+                delta_score, delta_pos = fitness, wolves[i].copy()
+
+        # Linearly decrease parameter 'a' from 2 to 0
+        a = 2.0 - iteration * (2.0 / max_iter)
+
+        for i in range(pop_size):
+            for j in range(dim):
+                r1, r2 = np.random.rand(), np.random.rand()
+                A1, C1 = 2 * a * r1 - a, 2 * r2
+                X1 = alpha_pos[j] - A1 * abs(C1 * alpha_pos[j] - wolves[i, j])
+
+                r1, r2 = np.random.rand(), np.random.rand()
+                A2, C2 = 2 * a * r1 - a, 2 * r2
+                X2 = beta_pos[j] - A2 * abs(C2 * beta_pos[j] - wolves[i, j])
+
+                r1, r2 = np.random.rand(), np.random.rand()
+                A3, C3 = 2 * a * r1 - a, 2 * r2
+                X3 = delta_pos[j] - A3 * abs(C3 * delta_pos[j] - wolves[i, j])
+
+                wolves[i, j] = (X1 + X2 + X3) / 3.0
+
+    return alpha_pos, alpha_score
+
+
+# 4. Run & Print Output
+if __name__ == "__main__":
+    best_waypoints, best_cost = gwo_path_planner()
+    full_path = np.vstack([START, best_waypoints.reshape((NUM_WAYPOINTS, 2)), GOAL])
+
+    print(f"Optimal Path Cost: {best_cost:.2f}\n")
+    print("Planned Waypoints (x, y):")
+    for idx, point in enumerate(full_path):
+        label = "Start" if idx == 0 else ("Goal" if idx == len(full_path) - 1 else f"Waypoint {idx}")
+        print(f"  {label}: ({point[0]:.2f}, {point[1]:.2f})")
