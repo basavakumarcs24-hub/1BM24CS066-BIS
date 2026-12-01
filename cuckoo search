@@ -1,0 +1,122 @@
+import math
+import numpy as np
+
+
+# 1. Define the Objective Function (Maximize Sharpe Ratio)
+def fitness_function(weights, expected_returns, cov_matrix, risk_free_rate=0.02):
+    # Ensure weights are non-negative and sum to 1 (normalization)
+    weights = np.clip(weights, 0, 1)
+    if np.sum(weights) == 0:
+        weights = np.ones_like(weights) / len(weights)
+    else:
+        weights = weights / np.sum(weights)
+
+    # Calculate portfolio return and volatility
+    port_return = np.sum(expected_returns * weights)
+    port_volatility = np.sqrt(np.dot(weights.T, np.dot(cov_matrix, weights)))
+
+    # Calculate Sharpe Ratio (we want to maximize this)
+    sharpe_ratio = (port_return - risk_free_rate) / port_volatility
+    return sharpe_ratio, weights
+
+
+# 2. Generate Step Size via Lévy Flights
+def levy_flight(beta, dim):
+    # Mantegna's algorithm for symmetric Lévy stable distribution
+    num = math.gamma(1 + beta) * math.sin(math.pi * beta / 2)
+    den = (
+        math.gamma((1 + beta) / 2) * beta * (2 ** ((beta - 1) / 2))
+    )
+    sigma_u = (num / den) ** (1 / beta)
+
+    u = np.random.normal(0, sigma_u, size=dim)
+    v = np.random.normal(0, 1, size=dim)
+    step = u / (np.abs(v) ** (1 / beta))
+    return step
+
+
+# 3. Cuckoo Search Optimization Algorithm
+def cuckoo_search_portfolio(
+    expected_returns, cov_matrix, n_nests=25, max_iter=500, pa=0.25
+):
+    num_assets = len(expected_returns)
+    beta = 1.5  # Standard Lévy exponent
+
+    # Initialize host nests (random portfolio weights)
+    nests = np.random.uniform(0, 1, (n_nests, num_assets))
+    fitness = np.zeros(n_nests)
+
+    for i in range(n_nests):
+        fitness[i], nests[i] = fitness_function(
+            nests[i], expected_returns, cov_matrix
+        )
+
+    # Find the initial best nest
+    best_idx = np.argmax(fitness)
+    best_nest = nests[best_idx].copy()
+    best_fitness = fitness[best_idx]
+
+    # Main Optimization Loop
+    for _ in range(max_iter):
+        for i in range(n_nests):
+            # Generate a new solution via Lévy flight
+            step_size = 0.01 * levy_flight(beta, num_assets) * (nests[i] - best_nest)
+            new_nest = nests[i] + step_size
+
+            # Evaluate the new solution
+            new_fit, new_nest = fitness_function(
+                new_nest, expected_returns, cov_matrix
+            )
+
+            # Choose a random nest j to compare against
+            j = np.random.randint(0, n_nests)
+            if new_fit > fitness[j]:
+                nests[j] = new_nest
+                fitness[j] = new_fit
+
+        # Abandon a fraction (pa) of worse nests and build new ones
+        n_abandon = int(pa * n_nests)
+        worst_indices = np.argsort(fitness)[:n_abandon]
+
+        for idx in worst_indices:
+            random_nest = np.random.uniform(0, 1, num_assets)
+            fitness[idx], nests[idx] = fitness_function(
+                random_nest, expected_returns, cov_matrix
+            )
+
+        # Update the global best solution
+        current_best_idx = np.argmax(fitness)
+        if fitness[current_best_idx] > best_fitness:
+            best_fitness = fitness[current_best_idx]
+            best_nest = nests[current_best_idx].copy()
+
+    return best_nest, best_fitness
+
+
+# ==========================================
+# Example Usage with Simulated Asset Data
+# ==========================================
+if __name__ == "__main__":
+    np.random.seed(42)
+
+    assets = ["Tech Stock", "Healthcare ETF", "Bond Fund", "Gold"]
+
+    # Annualized expected returns (e.g., 12%, 8%, 4%, 5%)
+    expected_returns = np.array([0.12, 0.08, 0.04, 0.05])
+
+    # Annualized covariance matrix
+    cov_matrix = np.array([
+        [0.0400, 0.0120, 0.0010, -0.0020],
+        [0.0120, 0.0225, 0.0020, 0.0005],
+        [0.0010, 0.0020, 0.0025, 0.0010],
+        [-0.0020, 0.0005, 0.0010, 0.0150],
+    ])
+
+    optimal_weights, max_sharpe = cuckoo_search_portfolio(
+        expected_returns, cov_matrix, n_nests=30, max_iter=500, pa=0.25
+    )
+
+    print(f"Optimal Sharpe Ratio: {max_sharpe:.4f}\n")
+    print("Optimal Asset Allocation:")
+    for asset, weight in zip(assets, optimal_weights):
+        print(f"  {asset}: {weight * 100:.2f}%")
